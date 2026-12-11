@@ -1,0 +1,25 @@
+---
+description: Keep truck-routing business rules separate from HERE and Open-Meteo
+globs: backend/**/*.py
+alwaysApply: false
+---
+
+# Business logic and third-party APIs
+
+Dependencies point one way: views to app services, app services to `integrations`. `integrations` does not import `apps`.
+
+- `backend/integrations/` speaks HTTP and returns plain values. No risk labels, no route ranking, no load rules.
+- `backend/apps/` owns the product. `routing` samples checkpoints and ETAs, `weather` aligns a forecast to an arrival time, `risk` applies the brief's thresholds and ranking. No URL building, no API keys, no vendor JSON.
+
+One module per vendor call: `integrations/here/geocoding.py`, `integrations/here/routing.py`, `integrations/open_meteo/forecast.py`. Shared timeouts live in `integrations/http.py`.
+
+```python
+# apps/risk/services.py — rules only
+def recommend(routes, forecasts): ...
+
+# apps/weather/services.py — the hour at or after arrival
+def hour_at(forecast, arrival): ...
+
+# integrations/open_meteo/forecast.py — HTTP only, 7-day series
+def hourly_forecast(lat, lon): ...
+```

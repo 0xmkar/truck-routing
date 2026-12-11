@@ -1,0 +1,27 @@
+---
+description: How to test new Django API behavior
+globs: backend/**/test_*.py
+alwaysApply: false
+---
+
+# Backend tests
+
+Tests use pytest and pytest-django with `config.settings.test`. From `backend/`, `uv run pytest` must pass without Docker or Postgres.
+
+Every new route gets tests for:
+
+- HTTP status
+- JSON body
+- permission (anonymous rejected, or explicitly allowed like `/health/`)
+
+Use `django_assert_num_queries` when a view must not touch the database. Put app tests in `apps/<name>/tests/test_*.py` and client tests in `integrations/<vendor>/tests/`. One behavior per test. Build the DRF client with the `api_client` fixture.
+
+- App tests pass plain data or a fake client. They do not call HERE or Open-Meteo.
+- Integration tests mock HTTP. They do not import risk or ranking code.
+
+```python
+def test_health_is_public_and_issues_no_queries(api_client, django_assert_num_queries):
+    with django_assert_num_queries(0):
+        response = api_client.get("/health/")
+    assert response.status_code == 200
+```

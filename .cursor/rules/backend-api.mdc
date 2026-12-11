@@ -1,0 +1,20 @@
+---
+description: URL, permission, and response conventions for the truck routing API
+globs: backend/**/*.py
+alwaysApply: false
+---
+
+# API conventions
+
+- Probes stay at `GET /health/` and allow anonymous access. Do not make that view depend on Postgres.
+- Product routes go under `/api/v1/`.
+- `DEFAULT_PERMISSION_CLASSES` stays `IsAuthenticated`. A public view sets its own `permission_classes` and `authentication_classes`.
+- JSON only. Do not add the browsable API renderer.
+- When weather risk is added, keep the brief's wind, rain, and snow thresholds in one module.
+- Rank routes in the risk service: fewest severe miles, then fewest high miles, then lowest average risk, then shortest travel time.
+
+```python
+class HealthView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+```

@@ -1,0 +1,3 @@
+# Forecast slider
+
+Add the 48-hour corridor view the brief asks for, and leave the recommendation where it is. Along the route the driver is looking at, show weather across the next 48 hours and a slider that moves through those hours. Use the checkpoint locations already on the route, and read the hourly forecast series for those points. The arrival-time label that ranked the route stays as it is. Moving the slider only changes what the corridor looks like. This step is finished when the driver can scrub the forecast and still see the same recommended route underneath. After this, the product covers the brief. Hosting and the walkthrough come after the sequence.

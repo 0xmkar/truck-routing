@@ -1,0 +1,17 @@
+---
+description: Environment and settings rules for the Django API
+globs: backend/config/settings/**/*.py,backend/.env.example
+alwaysApply: false
+---
+
+# Settings and environments
+
+Read configuration from the environment in `config/settings` with `django-environ`.
+
+- `local` is the host and Docker Compose. SQLite is the fallback only when `DATABASE_URL` is unset. Compose always sets `DATABASE_URL`.
+- `test` uses in-memory SQLite and must not need Docker.
+- `production` requires `SECRET_KEY`, `ALLOWED_HOSTS`, and `DATABASE_URL`, and refuses a `django-insecure` key.
+- Document every new variable in `backend/.env.example`. Do not commit `.env` or add a second database config style.
+- HERE credentials are the `HERE_API_KEY` env var. Open-Meteo uses the free host and has no credential. Only `backend/integrations/` reads `HERE_API_KEY`.
+- Production `DEBUG` stays off.
+- Keep the process stateless. Persist request data in Postgres and set `CONN_MAX_AGE` there. Do not write request data to local disk.

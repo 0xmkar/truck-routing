@@ -1,0 +1,21 @@
+---
+description: How the React app calls the truck routing API
+globs: frontend/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# API client conventions
+
+- Product requests go to `/api/v1/` on `VITE_API_BASE_URL`.
+- The health probe stays at `/health/` and is not a product screen.
+- Send and accept JSON only.
+- Do not call HERE or Open-Meteo from the browser. Routing, geocoding, and forecasts already go through Django.
+- Do not recompute wind, rain, snow, or load thresholds in the client.
+- Do not re-rank routes. Show the recommendation the trip API returns.
+
+```ts
+// integrations/api/client.ts
+export function apiBaseUrl(): string {
+  return import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+}
+```

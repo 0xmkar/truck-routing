@@ -1,0 +1,21 @@
+---
+description: Where new backend domain code goes and how views stay thin
+globs: backend/**/*.py
+alwaysApply: false
+---
+
+# Backend structure
+
+Domain behavior lives in `backend/apps/<name>/`: `health`, `routing`, `weather`, and `risk`. Vendor HTTP lives in `backend/integrations/`, not in those apps. The `config` package holds settings, root URLs, and WSGI only.
+
+- Views parse input, call one app service, and return a response. They do not import `integrations`.
+- App services own product rules. They call integration functions and never build an HTTP request.
+- Do not add `apps/common` until a second app needs the same helper.
+- Register the app as `apps.<name>` in `INSTALLED_APPS` and include its URLs from `config/urls.py`.
+
+```python
+# apps/routing/views.py
+def create_routes(request):
+    routes = route_service.build_options(request.data)
+    return Response(routes)
+```

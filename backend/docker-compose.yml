@@ -1,0 +1,46 @@
+name: truck-routing-api
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: truck
+      POSTGRES_PASSWORD: truck
+      POSTGRES_DB: truck
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U truck -d truck"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+      DATABASE_URL: postgres://truck:truck@db:5432/truck
+      SECRET_KEY: django-insecure-docker-local-only
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      WEB_CONCURRENCY: "2"
+      CONN_MAX_AGE: "60"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  postgres_data:

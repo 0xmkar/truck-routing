@@ -1,0 +1,20 @@
+---
+description: Where new truck-routing screens and shared chrome go
+globs: frontend/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Frontend structure
+
+Screens live in `frontend/src/features/<name>/` with the components that belong only to that screen. Shared chrome lives in `frontend/src/app/`.
+
+- `home` is the current shell. `trip`, `map`, and `forecast` are the next screens.
+- A feature folder holds its page, its pieces, and its tests. Do not drop a new screen into `app/`.
+- Keep a component to one job. Colocate a hook with the feature that uses it.
+
+```tsx
+// features/trip/TripPage.tsx
+export function TripPage() {
+  return <TripForm onSubmit={submitTrip} />;
+}
+```

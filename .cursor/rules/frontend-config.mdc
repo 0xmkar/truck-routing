@@ -1,0 +1,14 @@
+---
+description: Environment variables for the React app
+globs: frontend/**/*.{ts,tsx},frontend/.env.example
+alwaysApply: false
+---
+
+# Frontend configuration
+
+The UI reads configuration only from `VITE_` variables.
+
+- `VITE_API_BASE_URL` points at the Django API. Default is `http://localhost:8000`.
+- `VITE_MAPTILER_KEY` is read only by `integrations/map`.
+- Document every new variable in `frontend/.env.example`.
+- Do not commit `.env`. Do not put HERE keys or other secrets in the client bundle.

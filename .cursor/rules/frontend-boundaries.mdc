@@ -1,0 +1,24 @@
+---
+description: Keep React screens separate from the Django API and map vendors
+globs: frontend/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Screens and third-party clients
+
+Dependencies point one way: features to `integrations`. Integrations do not import features.
+
+- Features never call `fetch` and never import `maplibre-gl`.
+- `integrations/api` talks only to this project's Django API.
+- `integrations/map` is the only place for MapLibre and MapTiler.
+- The browser does not call HERE or Open-Meteo.
+
+```tsx
+// features/trip/TripPage.tsx — no fetch
+const trip = await createTrip(input);
+
+// integrations/api/trip.ts — HTTP only
+export function createTrip(input: TripInput) {
+  return fetch(apiUrl("/api/v1/trips/"), { method: "POST", body: JSON.stringify(input) });
+}
+```

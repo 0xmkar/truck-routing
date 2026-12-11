@@ -1,0 +1,19 @@
+---
+description: How to test new React screens
+globs: frontend/**/*.{test,spec}.{ts,tsx}
+alwaysApply: false
+---
+
+# Frontend tests
+
+Tests use Vitest and Testing Library. From `frontend/`, `npm test` must pass without the API and without a MapTiler key.
+
+- Put a feature test next to that feature: `features/<name>/<Name>.test.tsx`.
+- Render with plain props or a fake client. Do not call the network.
+- Assert what the driver can see: role, name, and text.
+- One behavior per test.
+
+```tsx
+render(<HomePage />);
+expect(screen.getByRole("heading", { level: 1, name: "Hello" })).toBeInTheDocument();
+```
