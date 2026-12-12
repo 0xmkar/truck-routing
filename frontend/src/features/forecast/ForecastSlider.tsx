@@ -16,37 +16,43 @@ export function ForecastSlider({ corridor, pending, onHour }: ForecastSliderProp
     setHour(0);
   }
 
-  const label = corridor
-    ? forecastClock(corridor.hour_0, corridor.origin_offset_seconds, hour)
-    : pending
-      ? "Loading forecast"
+  const label = pending
+    ? "Loading forecast"
+    : corridor
+      ? forecastClock(corridor.hour_0, corridor.origin_offset_seconds, hour)
       : "Forecast unavailable";
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
-      <label className="block text-sm font-medium" htmlFor="forecast-hour">
-        Forecast hour
-      </label>
-      <p className="mt-1 text-sm" id="forecast-hour-value">
-        {label}
-      </p>
-      <input
-        id="forecast-hour"
-        className="mt-2 w-full cursor-pointer disabled:cursor-not-allowed"
-        type="range"
-        min={0}
-        max={48}
-        step={1}
-        value={hour}
-        disabled={!corridor}
-        aria-label="Forecast hour"
-        aria-valuetext={label}
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          setHour(next);
-          onHour(next);
-        }}
-      />
+    <div className="rounded-md border border-slate-200 bg-white/95 px-2 py-1.5 shadow-sm">
+      <div className="flex items-baseline justify-between gap-2">
+        <label className="text-xs font-medium" htmlFor="forecast-hour">
+          Weather on this route
+        </label>
+        <p className="text-xs text-slate-600" id="forecast-hour-value">
+          {label}
+        </p>
+      </div>
+      <div className="mt-1 flex items-center gap-2">
+        <span className="text-[11px] font-medium text-slate-600">Departure</span>
+        <input
+          id="forecast-hour"
+          className="h-6 w-full cursor-pointer disabled:cursor-not-allowed"
+          type="range"
+          min={0}
+          max={48}
+          step={1}
+          value={hour}
+          disabled={pending || !corridor}
+          aria-label="Weather on this route"
+          aria-valuetext={label}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setHour(next);
+            onHour(next);
+          }}
+        />
+        <span className="text-[11px] font-medium text-slate-600">+48h</span>
+      </div>
     </div>
   );
 }

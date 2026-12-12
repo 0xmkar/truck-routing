@@ -14,14 +14,13 @@ CHUNK_SIZE = 100
 
 HOURLY_FIELDS = (
     "temperature_2m",
-    "precipitation_probability",
     "rain",
     "showers",
     "snowfall",
-    "weather_code",
     "wind_speed_10m",
     "wind_gusts_10m",
 )
+FORECAST_DAYS = "3"
 HOURLY = ",".join(HOURLY_FIELDS)
 
 # Same edges as HERE autosuggest: bbox:-125.0,24.0,-66.5,49.5.
@@ -59,7 +58,7 @@ class Forecast:
 
 
 def hourly_forecast(latitude: float, longitude: float) -> Forecast:
-    """Seven-day hourly forecast for one continental US coordinate."""
+    """Three-day hourly forecast for one continental US coordinate."""
     return hourly_forecasts([(latitude, longitude)])[0]
 
 
@@ -78,6 +77,13 @@ def hourly_forecasts(
     for start in range(0, len(checked), CHUNK_SIZE):
         forecasts.extend(_fetch(checked[start : start + CHUNK_SIZE]))
     return forecasts
+
+
+def is_forecastable(latitude: object, longitude: object) -> bool:
+    """False outside the continental United States. Bad numbers still raise."""
+    lat = _real(latitude)
+    lon = _real(longitude)
+    return SOUTH <= lat <= NORTH and WEST <= lon <= EAST
 
 
 def _checked_point(point: object) -> tuple[float, float]:
@@ -111,6 +117,7 @@ def _fetch(points: list[tuple[float, float]]) -> list[Forecast]:
             ("latitude", ",".join(str(latitude) for latitude, _ in points)),
             ("longitude", ",".join(str(longitude) for _, longitude in points)),
             ("hourly", HOURLY),
+            ("forecast_days", FORECAST_DAYS),
             ("timezone", "auto"),
         ],
     )
@@ -159,13 +166,11 @@ def _hour(
     return Hour(
         time=_time(stamp, offset),
         temperature_f=_fahrenheit(series["temperature_2m"][index]),
-        precipitation_probability=_optional_number(
-            series["precipitation_probability"][index],
-        ),
+        precipitation_probability=None,
         rain_in=_divided(series["rain"][index], MM_PER_INCH),
         showers_in=_divided(series["showers"][index], MM_PER_INCH),
         snowfall_in=_divided(series["snowfall"][index], CM_PER_INCH),
-        weather_code=_code(series["weather_code"][index]),
+        weather_code=None,
         wind_mph=_divided(series["wind_speed_10m"][index], KM_PER_MILE),
         gust_mph=_divided(series["wind_gusts_10m"][index], KM_PER_MILE),
     )
@@ -183,14 +188,6 @@ def _fahrenheit(value: object) -> float | None:
     if number is None:
         return None
     return number * 9 / 5 + 32
-
-
-def _code(value: object) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise VendorError("Vendor response was missing required fields")
-    return value
 
 
 def _required_number(value: object) -> float:

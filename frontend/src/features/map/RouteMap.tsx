@@ -11,26 +11,42 @@ import { maptilerStyleUrl } from "../../integrations/map/maptiler.ts";
 import { ForecastSlider } from "../forecast/ForecastSlider.tsx";
 
 type RouteMapProps = {
-  trip: Trip;
+  trip: Trip | null;
   selectedIndex: number;
   corridor: Corridor | null;
+  corridorIndex: number | null;
   corridorPending: boolean;
+  onSelect: (index: number) => void;
 };
 
-export function RouteMap({ trip, selectedIndex, corridor, corridorPending }: RouteMapProps) {
+const MAP_FRAME = "relative h-full w-full overflow-hidden bg-white";
+
+export function RouteMap({
+  trip,
+  selectedIndex,
+  corridor,
+  corridorIndex,
+  corridorPending,
+  onSelect,
+}: RouteMapProps) {
   const styleUrl = maptilerStyleUrl();
   const containerRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<RouteMapHandle | null>(null);
   const appliedTrip = useRef<Trip | null>(null);
+  const onSelectRef = useRef(onSelect);
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+  });
 
   useEffect(() => {
     if (!styleUrl || !containerRef.current) {
       return;
     }
     let cancelled = false;
-    createRouteMap(containerRef.current, styleUrl)
+    createRouteMap(containerRef.current, styleUrl, (index) => onSelectRef.current(index))
       .then((handle) => {
         if (cancelled) {
           handle.destroy();
@@ -55,7 +71,7 @@ export function RouteMap({ trip, selectedIndex, corridor, corridorPending }: Rou
 
   useEffect(() => {
     const handle = handleRef.current;
-    if (!ready || !handle) {
+    if (!ready || !handle || !trip) {
       return;
     }
     if (appliedTrip.current !== trip) {
@@ -64,46 +80,55 @@ export function RouteMap({ trip, selectedIndex, corridor, corridorPending }: Rou
     } else {
       handle.setSelected(selectedIndex);
     }
-    handle.setCorridor(toCorridorPaint(trip, selectedIndex, corridor));
-  }, [corridor, ready, selectedIndex, trip]);
+    if (corridor && corridorIndex === selectedIndex) {
+      handle.setCorridor(toCorridorPaint(trip, selectedIndex, corridor));
+    } else if (!corridor) {
+      handle.setCorridor(null);
+    }
+  }, [corridor, corridorIndex, ready, selectedIndex, trip]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={MAP_FRAME}>
       {styleUrl ? (
-        <div className="relative h-[50vh] min-h-80 overflow-hidden rounded-lg border border-slate-200 bg-white lg:h-[420px]">
-          <div ref={containerRef} className="absolute inset-0" aria-label="Route map" role="region" />
+        <>
+          <div ref={containerRef} className="h-full w-full" aria-label="Route map" role="region" />
           {mapError ? (
             <p className="absolute inset-0 flex items-center justify-center bg-white p-6 text-center" role="alert">
               {mapError}
             </p>
           ) : null}
-          <ul className="absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded-md bg-white/95 p-2 text-xs shadow-sm">
-            {RISK_LEGEND.map((item) => (
-              <li key={item.id} className="flex items-center gap-2 py-0.5">
-                <span
-                  className="size-2.5 rounded-full"
-                  style={{ backgroundColor: item.color }}
-                  aria-hidden="true"
-                />
-                {item.label}
-              </li>
-            ))}
-          </ul>
-        </div>
+        </>
       ) : (
-        <div className="flex h-[50vh] min-h-80 items-center justify-center rounded-lg border border-slate-200 bg-white p-6 text-center lg:h-[420px]">
+        <div className="flex h-full items-center justify-center p-6 text-center">
           <p>MapTiler key is missing.</p>
         </div>
       )}
-      <ForecastSlider
-        corridor={corridor}
-        pending={corridorPending}
-        onHour={(hour) => handleRef.current?.setCorridorHour(hour)}
-      />
-      <p className="text-xs text-slate-600">
-        The road and the halo follow the slider. The dots are the arrival risk that ranked the
-        route.
-      </p>
+      {trip ? (
+        <>
+          <div className="pointer-events-auto absolute bottom-8 right-2 z-10 w-fit rounded-md bg-white/95 p-1.5 text-right text-[11px] leading-tight shadow-sm">
+            <p className="font-medium text-slate-600">Dots show weather at the truck's ETA</p>
+            <ul className="mt-1 flex flex-col items-end">
+              {RISK_LEGEND.map((item) => (
+                <li key={item.id} className="flex items-center justify-end gap-1.5 py-px">
+                  {item.label}
+                  <span
+                    className="size-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.color }}
+                    aria-hidden="true"
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="pointer-events-auto absolute bottom-2 left-2 z-10 w-64 lg:left-[26rem] lg:w-72">
+            <ForecastSlider
+              corridor={corridor}
+              pending={corridorPending}
+              onHour={(hour) => handleRef.current?.setCorridorHour(hour)}
+            />
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -116,6 +141,8 @@ function toMapRoutes(trip: Trip): MapRoute[] {
       latitude: checkpoint.latitude,
       longitude: checkpoint.longitude,
       risk: checkpoint.risk,
+      distanceMi: checkpoint.distance_mi,
+      arrival: checkpoint.arrival,
     })),
   }));
 }

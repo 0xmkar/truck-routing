@@ -1,7 +1,11 @@
 # Truck routing API
 
 Django REST Framework service for the weather-aware truck routing assessment.
-The only route today is `GET /health/`. It reports liveness and does not query Postgres.
+
+- `GET /health/` reports liveness and does not query Postgres.
+- `POST /api/v1/trips/` plans up to three truck routes and scores the weather at each checkpoint.
+- `POST /api/v1/corridors/` returns the 48-hour forecast along one route.
+- `GET /api/v1/places/?q=` suggests places as the driver types.
 
 ## Environments
 

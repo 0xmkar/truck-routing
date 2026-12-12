@@ -6,7 +6,7 @@ const SUGGEST_DELAY_MS = 300;
 type PlaceFieldProps = {
   label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, place: PlaceSuggestion | null) => void;
   suggestPlaces: (query: string, signal?: AbortSignal) => Promise<PlaceSuggestion[]>;
 };
 
@@ -51,7 +51,7 @@ export function PlaceField({ label, value, onChange, suggestPlaces }: PlaceField
 
   function pick(place: PlaceSuggestion) {
     picked.current = place.label;
-    onChange(place.label);
+    onChange(place.label, place);
     setOpen(false);
     setSuggestions([]);
   }
@@ -73,13 +73,13 @@ export function PlaceField({ label, value, onChange, suggestPlaces }: PlaceField
         }}
         onChange={(event) => {
           picked.current = null;
-          onChange(event.target.value);
+          onChange(event.target.value, null);
         }}
         onBlur={() => {
           focused.current = false;
           setOpen(false);
         }}
-        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base"
+        className="mt-1 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base"
       />
       {open ? (
         <ul
@@ -91,7 +91,7 @@ export function PlaceField({ label, value, onChange, suggestPlaces }: PlaceField
             <li key={`${place.label}-${place.latitude}-${place.longitude}`}>
               <button
                 type="button"
-                className="w-full cursor-pointer px-3 py-2 text-left text-sm hover:bg-slate-100"
+                className="min-h-11 w-full cursor-pointer px-3 py-2 text-left text-base hover:bg-slate-100"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pick(place)}
               >

@@ -1,3 +1,0 @@
-# Trip API
-
-Let any client ask for a trip and read the answer. Add a public product URL that accepts the four inputs and returns the assembled trip as JSON: the three routes, which one is recommended, and the checkpoint facts a map can draw later. Keep the body in the plain fields the services already computed, so the page can draw them with whatever map library it uses. Validate the inputs, and return a clear error when a place cannot be resolved or a vendor fails. This step is finished when the same trip the service builds can be fetched over HTTP. The React screen will submit its form to this URL and will leave the ranking on the server.

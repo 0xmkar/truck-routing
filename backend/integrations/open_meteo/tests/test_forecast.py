@@ -6,10 +6,7 @@ import pytest
 from integrations.http import VendorError
 from integrations.open_meteo.forecast import hourly_forecast, hourly_forecasts
 
-HOURLY = (
-    "temperature_2m,precipitation_probability,rain,showers,"
-    "snowfall,weather_code,wind_speed_10m,wind_gusts_10m"
-)
+HOURLY = "temperature_2m,rain,showers,snowfall,wind_speed_10m,wind_gusts_10m"
 CHICAGO = (41.88, -87.63)
 DENVER = (39.74, -104.99)
 
@@ -22,11 +19,11 @@ def test_hourly_forecast_requests_the_default_series(mock_open_meteo):
         assert params["latitude"] == "41.88"
         assert params["longitude"] == "-87.63"
         assert params["hourly"] == HOURLY
+        assert params["forecast_days"] == "3"
         assert params["timezone"] == "auto"
         for name in (
             "apikey",
             "models",
-            "forecast_days",
             "wind_speed_unit",
             "precipitation_unit",
             "temperature_unit",
@@ -50,11 +47,11 @@ def test_hourly_forecast_requests_the_default_series(mock_open_meteo):
         tzinfo=timezone(timedelta(seconds=-18_000)),
     )
     assert hour.temperature_f == 32
-    assert hour.precipitation_probability == 40
+    assert hour.precipitation_probability is None
     assert hour.rain_in == pytest.approx(1)
     assert hour.showers_in == pytest.approx(1)
     assert hour.snowfall_in == pytest.approx(1)
-    assert hour.weather_code == 0
+    assert hour.weather_code is None
     assert hour.wind_mph == pytest.approx(1)
     assert hour.gust_mph is None
 
@@ -216,11 +213,9 @@ def _body(
         "hourly": {
             "time": ["2026-06-01T15:00"],
             "temperature_2m": [0],
-            "precipitation_probability": [40],
             "rain": [25.4],
             "showers": [25.4],
             "snowfall": [2.54],
-            "weather_code": [0],
             "wind_speed_10m": [1.609344],
             "wind_gusts_10m": [None],
         },

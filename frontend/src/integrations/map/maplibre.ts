@@ -1,5 +1,5 @@
 import type { FeatureCollection } from "geojson";
-import type { GeoJSONSource, Map, Marker } from "maplibre-gl";
+import type { GeoJSONSource, Map, MapLayerMouseEvent, Marker } from "maplibre-gl";
 import { forecastClock } from "./clock.ts";
 import {
   QUIET_LINE,
@@ -12,6 +12,8 @@ export type MapCheckpoint = {
   latitude: number;
   longitude: number;
   risk: string;
+  distanceMi: number;
+  arrival: string;
 };
 
 /** `line` pairs are `[latitude, longitude]`, matching the trip API. */
@@ -54,22 +56,34 @@ export type RouteMapHandle = {
 
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 const WINDOW = 49;
-const HEAT_WEIGHT: Record<string, number> = {
-  low: 0.25,
-  moderate: 0.45,
-  high: 0.65,
-  severe: 0.85,
+const STRIDE_MI = 2;
+const EARTH_RADIUS_MI = 3958.7613;
+const HALO_RISKS = ["low", "moderate", "high", "severe", "no-travel"] as const;
+type HaloRisk = (typeof HALO_RISKS)[number];
+const HALO_WEIGHT: Record<HaloRisk, number> = {
+  low: 0.35,
+  moderate: 0.55,
+  high: 0.75,
+  severe: 0.9,
   "no-travel": 1,
 };
 
-type Frame = { halo: FeatureCollection; road: FeatureCollection };
+type CorridorGeometry = {
+  halo: FeatureCollection;
+  road: FeatureCollection;
+  haloRisks: string[][];
+  roadRisks: string[][];
+};
 type LngLat = [number, number];
 
 export async function createRouteMap(
   container: HTMLElement,
   styleUrl: string,
+  onSelectRoute: (index: number) => void = () => {},
 ): Promise<RouteMapHandle> {
   const maplibre = await import("maplibre-gl");
+  const workerUrl = (await import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url")).default;
+  maplibre.setWorkerUrl(workerUrl);
   await import("maplibre-gl/dist/maplibre-gl.css");
   const map = new maplibre.Map({
     container,
@@ -88,7 +102,7 @@ export async function createRouteMap(
   let routes: MapRoute[] = [];
   let selectedIndex = 0;
   let hasTrip = false;
-  let frames: Frame[] | null = null;
+  let frames: CorridorGeometry | null = null;
   let corridor: CorridorPaint | null = null;
   let corridorHour = 0;
   let openCheckpoint: number | null = null;
@@ -96,16 +110,18 @@ export async function createRouteMap(
 
   const paintRoutes = (fit: boolean) => {
     setCollection(map, "routes", routeCollection(routes, selectedIndex));
-    setCollection(map, "checkpoints", checkpointCollection(routes));
+    setCollection(map, "checkpoints", checkpointCollection(routes, selectedIndex));
     if (fit) {
       fitRoutes(map, maplibre.LngLatBounds, routes);
     }
   };
 
   const paintCorridor = () => {
-    const frame = frames?.[corridorHour];
-    setCollection(map, "corridor-halo", frame?.halo ?? EMPTY);
-    setCollection(map, "corridor-road", frame?.road ?? EMPTY);
+    if (frames) {
+      colorCorridorHour(frames, corridorHour);
+    }
+    setCollection(map, "corridor-halo", frames?.halo ?? EMPTY);
+    setCollection(map, "corridor-road", frames?.road ?? EMPTY);
     refreshPopup();
   };
 
@@ -140,27 +156,14 @@ export async function createRouteMap(
 
   const popupContent = () => {
     const root = document.createElement("div");
-    const title = document.createElement("p");
-    title.textContent = corridor
+    const checkpoint = routes[selectedIndex]?.checkpoints[openCheckpoint ?? -1];
+    const hourLabel = corridor
       ? forecastClock(corridor.hour0, corridor.originOffsetSeconds, corridorHour)
-      : "Forecast";
-    root.append(title);
-    const hour = corridor?.checkpoints[openCheckpoint ?? -1]?.hours[corridorHour];
-    if (!hour || (hour.risk === null && hour.held_from_h === null)) {
-      const empty = document.createElement("p");
-      empty.textContent = "No forecast for this hour.";
-      root.append(empty);
-      return root;
-    }
-    if (hour.held_from_h !== null) {
-      const carried = document.createElement("p");
-      carried.textContent = `Carried forward from +${hour.held_from_h}h`;
-      root.append(carried);
-    }
-    const risk = document.createElement("p");
-    risk.textContent = riskName(hour.risk);
-    root.append(risk);
-    for (const line of readingLines(hour)) {
+      : null;
+    const hour = corridor
+      ? corridor.checkpoints[openCheckpoint ?? -1]?.hours[corridorHour]
+      : undefined;
+    for (const line of checkpointPopupLines(checkpoint, hourLabel, hour)) {
       const row = document.createElement("p");
       row.textContent = line;
       root.append(row);
@@ -196,7 +199,7 @@ export async function createRouteMap(
   const storeCorridor = (next: CorridorPaint | null) => {
     corridor = next;
     corridorHour = 0;
-    frames = next ? buildFrames(next) : null;
+    frames = next ? buildCorridorGeometry(next) : null;
     if (ready) {
       paintCorridor();
     }
@@ -221,34 +224,39 @@ export async function createRouteMap(
       paint: { "line-color": QUIET_LINE, "line-width": 2.5 },
     });
     map.addSource("corridor-halo", { type: "geojson", data: EMPTY });
-    map.addLayer({
-      id: "corridor-halo",
-      type: "heatmap",
-      source: "corridor-halo",
-      paint: {
-        "heatmap-weight": ["get", "weight"],
-        "heatmap-intensity": 1,
-        "heatmap-radius": 36,
-        "heatmap-opacity": 0.7,
-        "heatmap-color": [
-          "interpolate",
-          ["linear"],
-          ["heatmap-density"],
-          0,
-          "rgba(15, 118, 110, 0)",
-          0.2,
-          RISK_COLORS.low,
-          0.45,
-          RISK_COLORS.moderate,
-          0.65,
-          RISK_COLORS.high,
-          0.85,
-          RISK_COLORS.severe,
-          1,
-          RISK_COLORS["no-travel"],
-        ],
-      },
-    });
+    for (const risk of HALO_RISKS) {
+      map.addLayer({
+        id: `corridor-halo-${risk}`,
+        type: "heatmap",
+        source: "corridor-halo",
+        filter: ["==", ["get", "risk"], risk],
+        paint: {
+          "heatmap-weight": ["get", "weight"],
+          "heatmap-intensity": 1,
+          "heatmap-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            4,
+            12,
+            8,
+            24,
+            12,
+            40,
+          ],
+          "heatmap-opacity": 0.9,
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0,
+            riskRgba(risk, 0),
+            1,
+            riskRgba(risk, 0.85),
+          ],
+        },
+      });
+    }
     map.addLayer({
       id: "route-selected",
       type: "line",
@@ -262,8 +270,21 @@ export async function createRouteMap(
       id: "corridor-road",
       type: "line",
       source: "corridor-road",
+      filter: ["!=", ["get", "color"], ""],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": ["get", "color"], "line-width": 6 },
+    });
+    map.addLayer({
+      id: "route-selected-edge",
+      type: "line",
+      source: "routes",
+      filter: ["==", ["get", "selected"], true],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": SELECTED_LINE,
+        "line-gap-width": 6,
+        "line-width": 3,
+      },
     });
     map.addSource("checkpoints", { type: "geojson", data: EMPTY });
     map.addLayer({
@@ -291,6 +312,23 @@ export async function createRouteMap(
         "circle-stroke-width": 2,
       },
     });
+    const selectRoute = (event: MapLayerMouseEvent) => {
+      const index = Number(event.features?.[0]?.properties?.routeIndex);
+      if (!Number.isInteger(index) || index === selectedIndex) {
+        return;
+      }
+      onSelectRoute(index);
+    };
+    map.on("click", "route-unselected", selectRoute);
+    map.on("click", "route-casing", selectRoute);
+    for (const layer of ["route-unselected", "route-casing"] as const) {
+      map.on("mouseenter", layer, () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", layer, () => {
+        map.getCanvas().style.cursor = "";
+      });
+    }
     map.on("mousemove", "checkpoint-circles", (event) => {
       const feature = event.features?.[0];
       if (!feature || feature.geometry.type !== "Point") {
@@ -339,7 +377,11 @@ export async function createRouteMap(
       storeCorridor(next);
     },
     setCorridorHour(hour) {
-      corridorHour = Math.max(0, Math.min(WINDOW - 1, hour));
+      const next = Math.max(0, Math.min(WINDOW - 1, hour));
+      if (next === corridorHour) {
+        return;
+      }
+      corridorHour = next;
       if (ready) {
         paintCorridor();
       }
@@ -374,6 +416,7 @@ function routeCollection(routes: MapRoute[], selectedIndex: number): FeatureColl
           properties: {
             recommended: route.recommended,
             selected: index === selectedIndex,
+            routeIndex: index,
           },
           geometry: {
             type: "LineString" as const,
@@ -385,68 +428,145 @@ function routeCollection(routes: MapRoute[], selectedIndex: number): FeatureColl
   };
 }
 
-function checkpointCollection(routes: MapRoute[]): FeatureCollection {
+function checkpointCollection(routes: MapRoute[], selectedIndex: number): FeatureCollection {
+  const route = routes[selectedIndex];
+  if (!route) {
+    return EMPTY;
+  }
   return {
     type: "FeatureCollection",
-    features: routes.flatMap((route, routeIndex) =>
-      route.checkpoints.map((checkpoint, checkpointIndex) => ({
-        type: "Feature" as const,
-        properties: {
-          risk: checkpoint.risk,
-          routeIndex,
-          checkpointIndex,
-        },
-        geometry: {
-          type: "Point" as const,
-          coordinates: [checkpoint.longitude, checkpoint.latitude] as [number, number],
-        },
-      })),
-    ),
+    features: route.checkpoints.map((checkpoint, checkpointIndex) => ({
+      type: "Feature" as const,
+      properties: {
+        risk: checkpoint.risk,
+        routeIndex: selectedIndex,
+        checkpointIndex,
+      },
+      geometry: {
+        type: "Point" as const,
+        coordinates: [checkpoint.longitude, checkpoint.latitude] as [number, number],
+      },
+    })),
   };
 }
 
-function buildFrames(corridor: CorridorPaint): Frame[] {
-  return Array.from({ length: WINDOW }, (_, hour) => ({
-    halo: {
-      type: "FeatureCollection",
-      features: corridor.checkpoints.flatMap((checkpoint) => {
-        const weight = HEAT_WEIGHT[checkpoint.hours[hour]?.risk ?? ""];
-        if (weight === undefined) {
-          return [];
-        }
-        return [
-          {
-            type: "Feature" as const,
-            properties: { weight },
-            geometry: {
-              type: "Point" as const,
-              coordinates: [checkpoint.longitude, checkpoint.latitude] as [number, number],
-            },
-          },
-        ];
-      }),
-    },
-    road: {
-      type: "FeatureCollection",
-      features: corridor.checkpoints.flatMap((checkpoint) => {
-        const risk = checkpoint.hours[hour]?.risk;
-        const color = risk ? RISK_COLORS[risk as keyof typeof RISK_COLORS] : undefined;
-        if (!color || color === RISK_COLORS.unknown || checkpoint.segment.length < 2) {
-          return [];
-        }
-        return [
-          {
-            type: "Feature" as const,
-            properties: { color },
-            geometry: {
-              type: "LineString" as const,
-              coordinates: checkpoint.segment.map(latitudeLongitude),
-            },
-          },
-        ];
-      }),
-    },
-  }));
+export function buildCorridorGeometry(corridor: CorridorPaint): CorridorGeometry {
+  const halo: FeatureCollection = { type: "FeatureCollection", features: [] };
+  const road: FeatureCollection = { type: "FeatureCollection", features: [] };
+  const haloRisks: string[][] = [];
+  const roadRisks: string[][] = [];
+  for (const checkpoint of corridor.checkpoints) {
+    const risks = Array.from(
+      { length: WINDOW },
+      (_, hour) => checkpoint.hours[hour]?.risk ?? "",
+    );
+    for (const coordinates of haloCoordinates(checkpoint)) {
+      halo.features.push({
+        type: "Feature",
+        properties: { risk: "", weight: 0 },
+        geometry: { type: "Point", coordinates },
+      });
+      haloRisks.push(risks);
+    }
+    if (checkpoint.segment.length >= 2) {
+      road.features.push({
+        type: "Feature",
+        properties: { color: "" },
+        geometry: {
+          type: "LineString",
+          coordinates: checkpoint.segment.map(latitudeLongitude),
+        },
+      });
+      roadRisks.push(risks);
+    }
+  }
+  return { halo, road, haloRisks, roadRisks };
+}
+
+export function colorCorridorHour(geometry: CorridorGeometry, hour: number): void {
+  geometry.halo.features.forEach((feature, index) => {
+    const risk = geometry.haloRisks[index]?.[hour] ?? "";
+    const halo = isHaloRisk(risk);
+    feature.properties = { risk: halo ? risk : "", weight: halo ? HALO_WEIGHT[risk] : 0 };
+  });
+  geometry.road.features.forEach((feature, index) => {
+    const risk = geometry.roadRisks[index]?.[hour] ?? "";
+    const color = RISK_COLORS[risk as keyof typeof RISK_COLORS];
+    feature.properties = { color: color && color !== RISK_COLORS.unknown ? color : "" };
+  });
+}
+
+function isHaloRisk(risk: string): risk is HaloRisk {
+  return (HALO_RISKS as readonly string[]).includes(risk);
+}
+
+function riskRgba(risk: HaloRisk, alpha: number): string {
+  const hex = RISK_COLORS[risk];
+  const red = Number.parseInt(hex.slice(1, 3), 16);
+  const green = Number.parseInt(hex.slice(3, 5), 16);
+  const blue = Number.parseInt(hex.slice(5, 7), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function haloCoordinates(checkpoint: CorridorPaint["checkpoints"][number]): LngLat[] {
+  if (checkpoint.segment.length >= 2) {
+    return sampleStride(checkpoint.segment, STRIDE_MI).map(latitudeLongitude);
+  }
+  return [[checkpoint.longitude, checkpoint.latitude]];
+}
+
+export function sampleStride(points: [number, number][], strideMi: number): [number, number][] {
+  const samples: [number, number][] = [points[0]];
+  const cumulative = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    cumulative.push(cumulative[index - 1] + haversineMi(points[index - 1], points[index]));
+  }
+  const total = cumulative[cumulative.length - 1];
+  if (total > 0) {
+    for (let marker = strideMi; marker < total; marker += strideMi) {
+      samples.push(pointAtMiles(points, cumulative, marker));
+    }
+  }
+  const end = points[points.length - 1];
+  const last = samples[samples.length - 1];
+  if (last[0] !== end[0] || last[1] !== end[1]) {
+    samples.push(end);
+  }
+  return samples;
+}
+
+function pointAtMiles(
+  points: [number, number][],
+  cumulative: number[],
+  miles: number,
+): [number, number] {
+  for (let index = 1; index < cumulative.length; index += 1) {
+    if (cumulative[index] + 1e-9 < miles) {
+      continue;
+    }
+    const span = cumulative[index] - cumulative[index - 1];
+    const fraction = span <= 0 ? 0 : (miles - cumulative[index - 1]) / span;
+    return interpolate(points[index - 1], points[index], fraction);
+  }
+  return points[points.length - 1];
+}
+
+function interpolate(
+  start: [number, number],
+  end: [number, number],
+  fraction: number,
+): [number, number] {
+  return [start[0] + (end[0] - start[0]) * fraction, start[1] + (end[1] - start[1]) * fraction];
+}
+
+function haversineMi(start: [number, number], end: [number, number]): number {
+  const lat1 = (start[0] * Math.PI) / 180;
+  const lat2 = (end[0] * Math.PI) / 180;
+  const dLat = lat2 - lat1;
+  const dLon = ((end[1] - start[1]) * Math.PI) / 180;
+  const half =
+    Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_MI * Math.asin(Math.min(1, Math.sqrt(half)));
 }
 
 function latitudeLongitude(pair: [number, number]): [number, number] {
@@ -470,6 +590,33 @@ function fitRoutes(
   map.fitBounds(bounds, { padding: 48, maxZoom: 11, animate: false });
 }
 
+export function checkpointPopupLines(
+  checkpoint: MapCheckpoint | undefined,
+  hourLabel: string | null,
+  hour: CorridorHour | undefined,
+): string[] {
+  const lines: string[] = [];
+  if (checkpoint) {
+    lines.push(`Along route ${formatPopupMiles(checkpoint.distanceMi)}`);
+    lines.push(`ETA ${formatPopupArrival(checkpoint.arrival)}`);
+    lines.push(`At arrival: ${riskName(checkpoint.risk)}`);
+  }
+  if (hourLabel === null) {
+    return lines;
+  }
+  lines.push(hourLabel);
+  if (!hour || (hour.risk === null && hour.held_from_h === null)) {
+    lines.push("No forecast for this hour.");
+    return lines;
+  }
+  if (hour.held_from_h !== null) {
+    lines.push(`Carried forward from +${hour.held_from_h}h`);
+  }
+  lines.push(`This hour: ${riskName(hour.risk)}`);
+  lines.push(...readingLines(hour));
+  return lines;
+}
+
 function riskName(risk: string | null): string {
   switch (risk) {
     case "low":
@@ -482,6 +629,8 @@ function riskName(risk: string | null): string {
       return "Severe";
     case "no-travel":
       return "No travel";
+    case "unknown":
+      return "Unknown";
     default:
       return "Risk —";
   }
@@ -491,11 +640,36 @@ function readingLines(hour: CorridorHour): string[] {
   return [
     `Sustained wind ${measure(hour.wind_mph, "mph")}`,
     `Gust ${measure(hour.gust_mph, "mph")}`,
+    `Liquid ${measure(combinedLiquid(hour), "in/hr")}`,
     `Rain ${measure(hour.rain_in, "in/hr")}`,
     `Showers ${measure(hour.showers_in, "in/hr")}`,
     `Snow ${measure(hour.snowfall_in, "in/hr")}`,
     `Temperature ${measure(hour.temperature_f, "°F")}`,
   ];
+}
+
+function combinedLiquid(hour: CorridorHour): number | null {
+  if (hour.rain_in === null && hour.showers_in === null) {
+    return null;
+  }
+  return (hour.rain_in ?? 0) + (hour.showers_in ?? 0);
+}
+
+function formatPopupMiles(miles: number): string {
+  return `${miles.toLocaleString(undefined, { maximumFractionDigits: 1 })} mi`;
+}
+
+function formatPopupArrival(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 function measure(value: number | null, unit: string): string {

@@ -33,6 +33,8 @@ class TruckRoute:
     duration_s: int
     departure: datetime
     arrival: datetime
+    # Each pair is one HERE section: length in meters, then duration in seconds.
+    sections: tuple[tuple[int, int], ...]
 
 
 def truck_routes(
@@ -40,10 +42,12 @@ def truck_routes(
     destination: tuple[float, float],
     cargo_weight_lb: int,
     routing_mode: str,
+    depart_at: datetime,
 ) -> list[TruckRoute]:
     """One truck calculation. `routing_mode` is `fast` or `short`.
 
-    Departure time is omitted, so HERE times the route as of the request.
+    `depart_at` is the driver's departure. HERE times the route from then.
+    `departure` and `arrival` on each result are the times HERE returned.
     """
     if routing_mode not in ROUTING_MODES:
         raise ValueError("routing_mode must be 'fast' or 'short'")
@@ -51,6 +55,8 @@ def truck_routes(
         raise TypeError("cargo_weight_lb must be an integer number of pounds")
     if cargo_weight_lb < 0:
         raise ValueError("cargo_weight_lb must be zero or greater")
+    if depart_at.tzinfo is None or depart_at.tzinfo.utcoffset(depart_at) is None:
+        raise ValueError("depart_at must be timezone-aware")
 
     current_lb = EMPTY_WEIGHT_LB + cargo_weight_lb
     payload = get_json(
@@ -62,6 +68,7 @@ def truck_routes(
             ("origin", _waypoint(origin)),
             ("destination", _waypoint(destination)),
             ("return", "polyline,summary"),
+            ("departureTime", depart_at.isoformat()),
             ("vehicle[height]", str(HEIGHT_CM)),
             ("vehicle[width]", str(WIDTH_CM)),
             ("vehicle[length]", str(LENGTH_CM)),
@@ -99,6 +106,7 @@ def _route(route: object) -> TruckRoute:
         raise VendorError("Vendor response was missing required fields")
     length_m = 0
     duration_s = 0
+    spans: list[tuple[int, int]] = []
     parts: list[list[tuple[float, float]]] = []
     for section in sections:
         if not isinstance(section, dict):
@@ -106,8 +114,11 @@ def _route(route: object) -> TruckRoute:
         summary = section.get("summary")
         if not isinstance(summary, dict):
             raise VendorError("Vendor response was missing required fields")
-        length_m += _whole_number(summary.get("length"))
-        duration_s += _whole_number(summary.get("duration"))
+        section_length = _whole_number(summary.get("length"))
+        section_duration = _whole_number(summary.get("duration"))
+        length_m += section_length
+        duration_s += section_duration
+        spans.append((section_length, section_duration))
         parts.append(_decode(section.get("polyline")))
     return TruckRoute(
         points=_join(parts),
@@ -115,6 +126,7 @@ def _route(route: object) -> TruckRoute:
         duration_s=duration_s,
         departure=_time(sections[0], "departure"),
         arrival=_time(sections[-1], "arrival"),
+        sections=tuple(spans),
     )
 
 

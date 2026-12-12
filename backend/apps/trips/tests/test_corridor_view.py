@@ -15,7 +15,7 @@ def test_corridor_is_public_and_issues_no_queries(
     django_assert_num_queries,
 ):
     monkeypatch.setattr(
-        "apps.trips.corridor.hourly_forecasts",
+        "apps.weather.services.hourly_forecasts",
         lambda points: [_forecast() for _ in points],
     )
 
@@ -40,7 +40,7 @@ def test_empty_checkpoint_list_is_rejected(
     def fail(points):
         raise AssertionError(points)
 
-    monkeypatch.setattr("apps.trips.corridor.hourly_forecasts", fail)
+    monkeypatch.setattr("apps.weather.services.hourly_forecasts", fail)
 
     with django_assert_num_queries(0):
         response = api_client.post(

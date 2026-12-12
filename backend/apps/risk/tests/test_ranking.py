@@ -12,8 +12,9 @@ def test_average_is_mile_weighted_and_ignores_unknown_miles():
     assert scored.severe_mi == 0
     assert scored.average_risk == pytest.approx((10 * 1 + 30 * 2) / 40)
 
+    measured = summary([(10.0, "low"), (30.0, "moderate")])
     heavier_moderate = summary([(40.0, "moderate")])
-    assert recommend([(100, scored), (100, heavier_moderate)]) == 0
+    assert recommend([(100, measured), (100, heavier_moderate)]) == 0
 
 
 def test_no_travel_miles_rank_ahead_of_severe_miles():
@@ -35,6 +36,13 @@ def test_fewer_high_miles_win_before_the_average():
     none_high = (100, summary([(10.0, "moderate")]))
 
     assert recommend([some_high, none_high]) == 1
+
+
+def test_unknown_miles_lose_to_a_fully_measured_route():
+    partial = (100, summary([(10.0, "low"), (500.0, "unknown")]))
+    measured = (100, summary([(510.0, "moderate")]))
+
+    assert recommend([partial, measured]) == 1
 
 
 def test_missing_average_sorts_worse_than_a_measured_route():

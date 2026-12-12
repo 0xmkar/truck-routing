@@ -1,3 +1,0 @@
-# Risk rules
-
-Turn the brief into a decision the rest of the app can trust. Given wind, rain, snow, and the load weight, label each checkpoint from low through no-travel: apply the wind, rain, and snow bands, apply the load overrides on wind, and keep the worst label. Given several routes, rank them by fewest severe miles, then fewest high miles, then lowest average risk, then shortest travel time. Count the miles that checkpoint stands for, so a wider spacing still means more road. This step only needs numbers the weather and routing services already know how to produce. It is finished when a made-up set of checkpoints comes back labeled and one route is chosen. Trip assembly will call this and will leave the thresholds alone.

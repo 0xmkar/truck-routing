@@ -1,13 +1,15 @@
 """49-hour corridor at checkpoint coordinates. No ranking and no HTTP responses."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from apps.risk.services import UNKNOWN, label
 from apps.trips.services import TripError
-from apps.weather.services import ceil_hour, hour_at
+from apps.weather.services import ceil_hour, forecasts_at, hour_at, wind_at
 from integrations.http import VendorError
-from integrations.open_meteo.forecast import Forecast, Hour, hourly_forecasts
+from integrations.open_meteo.forecast import Forecast, Hour
 
 WINDOW = 49
 MAX_CHECKPOINTS = 400
@@ -25,30 +27,28 @@ def build_corridor(
     if len(checkpoints) > MAX_CHECKPOINTS:
         raise TripError("A route can include at most 400 checkpoints.", 400)
     try:
-        forecasts = hourly_forecasts(checkpoints)
+        forecasts = forecasts_at(checkpoints)
     except VendorError as exc:
         raise TripError(_FAILURE, 502) from exc
     except ValueError as exc:
-        raise TripError(
-            "A checkpoint is outside the continental United States.",
-            400,
-        ) from exc
+        raise TripError(str(exc), 400) from exc
     return corridor_window(forecasts, departure, load_weight_lb)
 
 
 def corridor_window(
-    forecasts: list[Forecast] | tuple[Forecast, ...],
+    forecasts: Sequence[Forecast | None],
     departure: datetime,
     load_weight_lb: int,
 ) -> dict[str, Any]:
     """Forty-nine hours starting at the departure's forecast hour.
 
-    Hour 0 uses the first checkpoint's offset. Each later stop is that instant
-    plus one hour, looked up in the checkpoint's own offset.
+    Hour 0 uses the first checkpoint that has a forecast. A checkpoint outside
+    the lower 48 has blank hours. Each later stop is that instant plus one
+    hour, looked up in the checkpoint's own offset.
     """
     if not forecasts:
         raise TripError("At least one checkpoint is required.", 400)
-    origin_offset = forecasts[0].utc_offset_seconds
+    origin_offset = _origin_offset(forecasts, departure)
     hour_0 = ceil_hour(departure, origin_offset)
     instants = [hour_0 + timedelta(hours=offset) for offset in range(WINDOW)]
     return {
@@ -57,7 +57,7 @@ def corridor_window(
         "checkpoints": [
             {
                 "hours": _align(
-                    [hour_at(forecast, instant) for instant in instants],
+                    [_reading(forecast, instant) for instant in instants],
                     load_weight_lb,
                 ),
             }
@@ -66,10 +66,36 @@ def corridor_window(
     }
 
 
-def _align(rows: list[Hour | None], load_weight_lb: int) -> list[dict[str, Any]]:
+@dataclass(frozen=True)
+class _Reading:
+    wind: Hour | None
+    precip: Hour | None
+
+
+def _origin_offset(forecasts: Sequence[Forecast | None], departure: datetime) -> int:
+    for forecast in forecasts:
+        if forecast is not None:
+            return forecast.utc_offset_seconds
+    offset = departure.utcoffset()
+    if offset is None:
+        raise TripError("Departure must be a timezone-aware datetime.", 400)
+    return int(offset.total_seconds())
+
+
+def _reading(forecast: Forecast | None, instant: datetime) -> _Reading | None:
+    if forecast is None:
+        return None
+    wind = wind_at(forecast, instant)
+    precip = hour_at(forecast, instant)
+    if wind is None and precip is None:
+        return None
+    return _Reading(wind, precip)
+
+
+def _align(rows: list[_Reading | None], load_weight_lb: int) -> list[dict[str, Any]]:
     real: list[dict[str, Any] | None] = [
-        None if hour is None else _real(offset, hour, load_weight_lb)
-        for offset, hour in enumerate(rows)
+        None if reading is None else _real(offset, reading, load_weight_lb)
+        for offset, reading in enumerate(rows)
     ]
     present = [index for index, row in enumerate(real) if row is not None]
     aligned: list[dict[str, Any]] = []
@@ -88,18 +114,28 @@ def _align(rows: list[Hour | None], load_weight_lb: int) -> list[dict[str, Any]]
     return aligned
 
 
-def _real(offset: int, hour: Hour, load_weight_lb: int) -> dict[str, Any]:
-    risk = label(hour.wind_mph, _liquid(hour), hour.snowfall_in, load_weight_lb)
+def _real(offset: int, reading: _Reading, load_weight_lb: int) -> dict[str, Any]:
+    wind = reading.wind
+    precip = reading.precip
+    rain = None if precip is None else precip.rain_in
+    showers = None if precip is None else precip.showers_in
+    snow = None if precip is None else precip.snowfall_in
+    risk = label(
+        None if wind is None else wind.wind_mph,
+        _liquid_parts(rain, showers),
+        snow,
+        load_weight_lb,
+    )
     return {
         "offset_h": offset,
         "risk": None if risk == UNKNOWN else risk,
         "held_from_h": None,
-        "wind_mph": hour.wind_mph,
-        "gust_mph": hour.gust_mph,
-        "rain_in": hour.rain_in,
-        "showers_in": hour.showers_in,
-        "snowfall_in": hour.snowfall_in,
-        "temperature_f": hour.temperature_f,
+        "wind_mph": None if wind is None else wind.wind_mph,
+        "gust_mph": None if wind is None else wind.gust_mph,
+        "rain_in": rain,
+        "showers_in": showers,
+        "snowfall_in": snow,
+        "temperature_f": None if precip is None else precip.temperature_f,
     }
 
 
@@ -117,9 +153,7 @@ def _blank(offset: int) -> dict[str, Any]:
     }
 
 
-def _liquid(hour: Hour) -> float | None:
-    if hour.rain_in is None and hour.showers_in is None:
+def _liquid_parts(rain: float | None, showers: float | None) -> float | None:
+    if rain is None and showers is None:
         return None
-    return (0.0 if hour.rain_in is None else hour.rain_in) + (
-        0.0 if hour.showers_in is None else hour.showers_in
-    )
+    return (0.0 if rain is None else rain) + (0.0 if showers is None else showers)

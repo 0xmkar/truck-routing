@@ -1,3 +1,0 @@
-# Trip screen
-
-Give the driver a recommendation they can read before any map exists. Create the React app and a single page with origin, destination, departure, and load weight. Submitting calls the trip URL and shows the three options and the recommended one: distance, travel time, ETAs, and how much of each route sits in each risk band. A typed address is enough, because the API resolves it. Suggestions from the autosuggest integration can sit on those same fields during this step when they fit the time. This step is finished when a real trip can be requested and understood as text. The map will be added on this page and will read the same response.

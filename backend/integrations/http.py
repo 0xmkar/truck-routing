@@ -1,5 +1,6 @@
 """Shared timeouts and retries for vendor clients."""
 
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -7,6 +8,7 @@ import httpx
 
 TIMEOUT_SECONDS = 15.0
 ATTEMPTS = 3
+_BACKOFF_SECONDS = 0.25
 
 
 class VendorError(Exception):
@@ -18,7 +20,11 @@ class VendorError(Exception):
 
 
 def get_json(url: str, params: Sequence[tuple[str, str]]) -> dict[str, Any]:
-    """GET a JSON object. Retry twice on 429 and 5xx. Do not retry other 4xx."""
+    """GET a JSON object.
+
+    Retry twice on 429 and 5xx, waiting longer each time. Do not retry other
+    4xx. A network error on the first attempt may retry once.
+    """
     response, body = _read_json(url, params)
     if not isinstance(body, dict):
         raise VendorError(
@@ -37,13 +43,24 @@ def get_json_body(
     return body
 
 
+_clients: dict[type[httpx.Client], httpx.Client] = {}
+
+
 def _read_json(
     url: str,
     params: Sequence[tuple[str, str]],
 ) -> tuple[httpx.Response, dict[str, Any] | list[dict[str, Any]]]:
-    with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
-        response = _request(client, url, list(params))
-        return response, _json_body(response)
+    response = _request(_shared_client(), url, list(params))
+    return response, _json_body(response)
+
+
+def _shared_client() -> httpx.Client:
+    factory = httpx.Client
+    client = _clients.get(factory)
+    if client is None or client.is_closed:
+        client = factory(timeout=TIMEOUT_SECONDS)
+        _clients[factory] = client
+    return client
 
 
 def _request(
@@ -52,18 +69,33 @@ def _request(
     params: list[tuple[str, str]],
 ) -> httpx.Response:
     status: int | None = None
-    for attempt in range(ATTEMPTS):
+    attempt = 0
+    while attempt < ATTEMPTS:
         try:
             response = client.get(url, params=params)
         except httpx.HTTPError as exc:
-            raise VendorError("Vendor request failed") from exc
+            if attempt != 0:
+                raise VendorError("Vendor request failed") from exc
+            _sleep(_backoff(attempt))
+            attempt += 1
+            continue
         if response.is_success:
             return response
         status = response.status_code
         retryable = status == 429 or status >= 500
         if not retryable or attempt == ATTEMPTS - 1:
             break
+        _sleep(_backoff(attempt))
+        attempt += 1
     raise VendorError("Vendor request failed", status_code=status)
+
+
+def _backoff(attempt: int) -> float:
+    return _BACKOFF_SECONDS * (2**attempt)
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def _json_body(

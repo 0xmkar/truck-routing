@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { toAwareIso } from "./departure.ts";
+import { currentLocalDeparture, toAwareIso } from "./departure.ts";
+
+describe("currentLocalDeparture", () => {
+  it("formats the browser's local clock for the departure field", () => {
+    const now = new Date(2026, 5, 2, 9, 30);
+    expect(currentLocalDeparture(now)).toBe("2026-06-02T09:30");
+  });
+});
 
 describe("toAwareIso", () => {
   it("keeps the local departure instant and adds the browser offset", () => {

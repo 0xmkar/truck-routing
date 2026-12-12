@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
+  <title id="title">How a route is recommended</title>
+  <desc id="desc">Trip request goes to HERE for routes, then checkpoints, Open-Meteo weather, a risk score, and one recommended route.</desc>
+  <rect width="1100" height="620" fill="#f6f4ef"/>
+  <text x="48" y="56" font-family="Georgia, serif" font-size="32" fill="#1c1917">How a route gets picked</text>
+  <text x="48" y="86" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" fill="#57534e">One look: who gives the data, and what we do with it.</text>
+
+  <!-- row 1 -->
+  <g font-family="ui-sans-serif, system-ui, sans-serif">
+    <rect x="40" y="120" width="300" height="150" rx="18" fill="#fff" stroke="#e7e5e4"/>
+    <rect x="40" y="120" width="300" height="8" rx="4" fill="#78716c"/>
+    <text x="64" y="164" font-size="13" fill="#78716c" font-weight="600">YOU</text>
+    <text x="64" y="196" font-size="22" fill="#1c1917" font-weight="650">Trip request</text>
+    <text x="64" y="228" font-size="15" fill="#44403c">Origin, destination,</text>
+    <text x="64" y="248" font-size="15" fill="#44403c">departure, cargo weight</text>
+
+    <path d="M352 195 H388" stroke="#a8a29e" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <rect x="400" y="120" width="300" height="150" rx="18" fill="#eff6ff" stroke="#bfdbfe"/>
+    <rect x="400" y="120" width="300" height="8" rx="4" fill="#2563eb"/>
+    <text x="424" y="164" font-size="13" fill="#2563eb" font-weight="600">HERE</text>
+    <text x="424" y="196" font-size="22" fill="#1e3a8a">Up to 3 routes</text>
+    <text x="424" y="228" font-size="15" fill="#1e40af">Miles, drive time,</text>
+    <text x="424" y="248" font-size="15" fill="#1e40af">and the road shape</text>
+
+    <path d="M712 195 H748" stroke="#a8a29e" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <rect x="760" y="120" width="300" height="150" rx="18" fill="#f0fdfa" stroke="#99f6e4"/>
+    <rect x="760" y="120" width="300" height="8" rx="4" fill="#0f766e"/>
+    <text x="784" y="164" font-size="13" fill="#0f766e" font-weight="600">US</text>
+    <text x="784" y="196" font-size="22" fill="#134e4a">Stops along the way</text>
+    <text x="784" y="228" font-size="15" fill="#115e59">Sample the route and</text>
+    <text x="784" y="248" font-size="15" fill="#115e59">estimate each arrival</text>
+  </g>
+
+  <!-- connector down -->
+  <path d="M910 270 V310 H190 V340" fill="none" stroke="#a8a29e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- row 2 -->
+  <g font-family="ui-sans-serif, system-ui, sans-serif">
+    <rect x="40" y="350" width="300" height="150" rx="18" fill="#fff7ed" stroke="#fed7aa"/>
+    <rect x="40" y="350" width="300" height="8" rx="4" fill="#ea580c"/>
+    <text x="64" y="394" font-size="13" fill="#ea580c" font-weight="600">OPEN-METEO</text>
+    <text x="64" y="426" font-size="22" fill="#9a3412">Weather at arrival</text>
+    <text x="64" y="458" font-size="15" fill="#9a3412">Wind, rain, and snow</text>
+    <text x="64" y="478" font-size="15" fill="#9a3412">for each stop</text>
+
+    <path d="M352 425 H388" stroke="#a8a29e" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <rect x="400" y="350" width="300" height="150" rx="18" fill="#fef2f2" stroke="#fecaca"/>
+    <rect x="400" y="350" width="300" height="8" rx="4" fill="#dc2626"/>
+    <text x="424" y="394" font-size="13" fill="#dc2626" font-weight="600">US</text>
+    <text x="424" y="426" font-size="22" fill="#7f1d1d">Risk on the miles</text>
+    <text x="424" y="458" font-size="15" fill="#991b1b">Worst of wind, rain, snow.</text>
+    <text x="424" y="478" font-size="15" fill="#991b1b">Heavier loads fear wind more.</text>
+
+    <path d="M712 425 H748" stroke="#a8a29e" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <rect x="760" y="350" width="300" height="150" rx="18" fill="#f0fdf4" stroke="#bbf7d0"/>
+    <rect x="760" y="350" width="300" height="8" rx="4" fill="#16a34a"/>
+    <text x="784" y="394" font-size="13" fill="#16a34a" font-weight="600">ANSWER</text>
+    <text x="784" y="426" font-size="22" fill="#14532d">Safest route</text>
+    <text x="784" y="458" font-size="15" fill="#166534">Avoid no-travel miles first,</text>
+    <text x="784" y="478" font-size="15" fill="#166534">then severe, then the rest.</text>
+  </g>
+
+  <text x="48" y="548" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#57534e">The forecast slider uses the same risk labels on one route. It does not pick a different route.</text>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#a8a29e"/>
+    </marker>
+  </defs>
+</svg>

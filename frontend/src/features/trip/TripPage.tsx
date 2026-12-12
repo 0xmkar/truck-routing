@@ -1,13 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   tripClient,
   type Corridor,
   type Trip,
   type TripClient,
+  type PlaceSuggestion,
   type TripRequest,
 } from "../../integrations/api/trip.ts";
 import { RouteMap } from "../map/RouteMap.tsx";
-import { toAwareIso } from "./departure.ts";
+import { currentLocalDeparture, toAwareIso } from "./departure.ts";
+import { DepartureOption } from "./DepartureOption.tsx";
+import { LoadPanel } from "./LoadPanel.tsx";
 import { PlaceField } from "./PlaceField.tsx";
 import { RouteList } from "./RouteList.tsx";
 
@@ -15,36 +18,39 @@ type TripPageProps = {
   client?: TripClient;
 };
 
+type DepartureMode = "now" | "at";
+
 export function TripPage({ client = tripClient }: TripPageProps) {
   const [origin, setOrigin] = useState("");
+  const [originPlace, setOriginPlace] = useState<PlaceSuggestion | null>(null);
   const [destination, setDestination] = useState("");
+  const [destinationPlace, setDestinationPlace] = useState<PlaceSuggestion | null>(null);
+  const [departureMode, setDepartureMode] = useState<DepartureMode>("now");
   const [departure, setDeparture] = useState("");
   const [load, setLoad] = useState("");
+  const [appliedLoad, setAppliedLoad] = useState<number | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedRef = useRef(selectedIndex);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [corridor, setCorridor] = useState<Corridor | null>(null);
+  const [corridorIndex, setCorridorIndex] = useState<number | null>(null);
   const [corridorError, setCorridorError] = useState<string | null>(null);
   const [corridorPending, setCorridorPending] = useState(false);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const weight = Number(load);
-    if (!Number.isInteger(weight) || weight < 0) {
-      setError("Load weight must be a whole number of pounds, zero or greater.");
-      return;
-    }
+  async function runSearch(weight: number) {
     let awareDeparture: string;
     try {
-      awareDeparture = toAwareIso(departure);
+      const local = departureMode === "now" ? currentLocalDeparture() : departure;
+      awareDeparture = toAwareIso(local);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Departure must include a date and time.");
       return;
     }
     const request: TripRequest = {
-      origin: origin.trim(),
-      destination: destination.trim(),
+      origin: submittedPlace(origin, originPlace),
+      destination: submittedPlace(destination, destinationPlace),
       departure: awareDeparture,
       load_weight_lb: weight,
     };
@@ -53,6 +59,7 @@ export function TripPage({ client = tripClient }: TripPageProps) {
     try {
       const next = await client.createTrip(request);
       setCorridor(null);
+      setCorridorIndex(null);
       setCorridorError(null);
       setCorridorPending(true);
       setTrip(next);
@@ -64,6 +71,28 @@ export function TripPage({ client = tripClient }: TripPageProps) {
     }
   }
 
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (appliedLoad === null) {
+      setError("Load weight must be a whole number of pounds, zero or greater.");
+      return;
+    }
+    void runSearch(appliedLoad);
+  }
+
+  function onApplyLoad() {
+    const parsed = readLoad(load);
+    if ("error" in parsed) {
+      setError(parsed.error);
+      return;
+    }
+    setAppliedLoad(parsed.weight);
+    setError(null);
+    if (trip) {
+      void runSearch(parsed.weight);
+    }
+  }
+
   useEffect(() => {
     if (!trip) {
       return;
@@ -72,6 +101,8 @@ export function TripPage({ client = tripClient }: TripPageProps) {
     if (!route) {
       return;
     }
+    selectedRef.current = selectedIndex;
+    const requestIndex = selectedIndex;
     const controller = new AbortController();
     client
       .createCorridor(
@@ -86,17 +117,17 @@ export function TripPage({ client = tripClient }: TripPageProps) {
         controller.signal,
       )
       .then((next) => {
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || selectedRef.current !== requestIndex) {
           return;
         }
         setCorridor(next);
+        setCorridorIndex(requestIndex);
         setCorridorPending(false);
       })
       .catch((caught: unknown) => {
         if (controller.signal.aborted || isAbort(caught)) {
           return;
         }
-        setCorridor(null);
         setCorridorPending(false);
         setCorridorError(
           caught instanceof Error ? caught.message : "The forecast could not be loaded.",
@@ -106,92 +137,120 @@ export function TripPage({ client = tripClient }: TripPageProps) {
   }, [client, selectedIndex, trip]);
 
   function selectRoute(index: number) {
-    setCorridor(null);
+    if (index === selectedIndex) {
+      return;
+    }
     setCorridorError(null);
     setCorridorPending(true);
     setSelectedIndex(index);
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <form aria-label="Plan a trip" onSubmit={onSubmit} className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Plan a trip</h1>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <PlaceField
-            label="Origin"
-            value={origin}
-            onChange={setOrigin}
-            suggestPlaces={client.suggestPlaces}
-          />
-          <PlaceField
-            label="Destination"
-            value={destination}
-            onChange={setDestination}
-            suggestPlaces={client.suggestPlaces}
-          />
-          <div>
-            <label htmlFor="departure" className="block text-sm font-medium">
-              Departure
-            </label>
-            <input
-              id="departure"
-              type="datetime-local"
-              required
-              value={departure}
-              onChange={(event) => setDeparture(event.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base"
-            />
-          </div>
-          <div>
-            <label htmlFor="load-weight" className="block text-sm font-medium">
-              Load weight (lb)
-            </label>
-            <input
-              id="load-weight"
-              type="number"
-              required
-              min={0}
-              step={1}
-              inputMode="numeric"
-              value={load}
-              onChange={(event) => setLoad(event.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-base"
-            />
-          </div>
-        </div>
-        <div className="mt-4 flex justify-end">
-          <button
-            type="submit"
-            disabled={pending}
-            className="cursor-pointer rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white transition-opacity duration-200 disabled:cursor-not-allowed disabled:opacity-60"
+    <div className="relative flex h-full min-h-0 flex-col">
+      <div className="z-20 flex max-h-[calc(100%-18rem)] shrink-0 flex-col gap-3 overflow-y-auto p-3 lg:pointer-events-none lg:absolute lg:inset-0 lg:max-h-none lg:overflow-visible lg:p-4">
+        <div className="flex w-full flex-col gap-3 lg:pointer-events-none lg:grid lg:h-full lg:grid-cols-[24rem_18rem] lg:grid-rows-[minmax(0,1fr)] lg:items-start lg:justify-between">
+          <div className="contents lg:pointer-events-auto lg:col-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:gap-3 lg:self-stretch lg:overflow-y-auto">
+          <form
+            aria-label="Plan a trip"
+            onSubmit={onSubmit}
+            className="order-1 rounded-lg border border-slate-200 bg-white p-4 shadow-lg lg:order-none"
           >
-            {pending ? "Finding routes" : "Find routes"}
-          </button>
+            <h1 className="text-lg font-semibold tracking-tight">Check this run</h1>
+            <div className="mt-4 flex flex-col gap-4">
+              <PlaceField
+                label="Origin"
+                value={origin}
+                onChange={(value, place) => {
+                  setOrigin(value);
+                  setOriginPlace(place);
+                }}
+                suggestPlaces={client.suggestPlaces}
+              />
+              <PlaceField
+                label="Destination"
+                value={destination}
+                onChange={(value, place) => {
+                  setDestination(value);
+                  setDestinationPlace(place);
+                }}
+                suggestPlaces={client.suggestPlaces}
+              />
+              <DepartureOption
+                mode={departureMode}
+                value={departure}
+                onMode={setDepartureMode}
+                onChange={setDeparture}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={pending}
+              className="mt-4 min-h-11 w-full cursor-pointer rounded-md bg-primary px-4 py-2 text-base font-semibold text-white transition-opacity duration-200 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {pending ? "Finding routes" : "Find routes"}
+            </button>
+          </form>
+          <div className="order-3 flex flex-col gap-3 lg:order-none">
+            {error ? (
+              <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                {error}
+              </p>
+            ) : null}
+            {corridorError ? (
+              <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                {corridorError}
+              </p>
+            ) : null}
+            {trip ? <RouteList trip={trip} selectedIndex={selectedIndex} onSelect={selectRoute} /> : null}
+          </div>
+          </div>
+          <div className="order-2 lg:pointer-events-auto lg:order-none lg:col-start-2 lg:row-start-1">
+            <LoadPanel
+              value={load}
+              applied={appliedLoad}
+              pending={pending}
+              onChange={setLoad}
+              onApply={onApplyLoad}
+            />
+          </div>
         </div>
-      </form>
-      {error ? (
-        <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          {error}
-        </p>
-      ) : null}
-      {corridorError ? (
-        <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          {corridorError}
-        </p>
-      ) : null}
-      {trip ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)]">
-          <RouteList trip={trip} selectedIndex={selectedIndex} onSelect={selectRoute} />
-          <RouteMap
-            trip={trip}
-            selectedIndex={selectedIndex}
-            corridor={corridor}
-            corridorPending={corridorPending}
-          />
-        </div>
-      ) : null}
+      </div>
+      <div className="relative min-h-[18rem] flex-1 lg:absolute lg:inset-0">
+        <RouteMap
+          trip={trip}
+          selectedIndex={selectedIndex}
+          corridor={corridor}
+          corridorIndex={corridorIndex}
+          corridorPending={corridorPending}
+          onSelect={selectRoute}
+        />
+      </div>
     </div>
   );
+}
+
+function readLoad(value: string): { weight: number } | { error: string } {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { error: "Load weight must be a whole number of pounds, zero or greater." };
+  }
+  const weight = Number(trimmed);
+  if (weight > 45_000) {
+    return { error: "Load weight must be 45,000 lb or less." };
+  }
+  return { weight };
+}
+
+function submittedPlace(text: string, place: PlaceSuggestion | null): TripRequest["origin"] {
+  const trimmed = text.trim();
+  if (place && place.label === trimmed) {
+    return {
+      label: place.label,
+      latitude: place.latitude,
+      longitude: place.longitude,
+    };
+  }
+  return trimmed;
 }
 
 function isAbort(error: unknown): boolean {

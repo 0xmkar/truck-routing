@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from apps.trips.services import TripError, build_trip
+from apps.weather.services import ArrivalWeather
 from integrations.here.place import Place
 from integrations.here.routing import TruckRoute
 from integrations.http import VendorError
@@ -171,6 +172,27 @@ def test_no_truck_route_is_an_error(monkeypatch):
     assert caught.value.status == 400
 
 
+def test_coordinates_skip_geocoding(monkeypatch):
+    def geocode(query):
+        raise AssertionError(query)
+
+    seen = _install(monkeypatch, [_truck(100)], [10.0])
+    monkeypatch.setattr("apps.trips.services.geocode", geocode)
+
+    trip = build_trip(
+        ("Springfield, IL", 39.78, -89.65),
+        ("Denver, CO", 39.74, -104.99),
+        DEPART,
+        0,
+    )
+
+    assert seen["origin"] == (39.78, -89.65)
+    assert seen["destination"] == (39.74, -104.99)
+    assert trip["origin"]["label"] == "Springfield, IL"
+    assert trip["origin"]["latitude"] == 39.78
+    assert trip["destination"]["longitude"] == -104.99
+
+
 def test_fewer_than_three_routes_are_still_ranked(monkeypatch):
     _install(monkeypatch, [_truck(100), _truck(200)], [60.0, 10.0])
 
@@ -190,23 +212,25 @@ def _install(monkeypatch, routes, winds, conditions=None):
             return DESTINATION
         return None
 
-    def truck_routes(origin, destination, cargo, mode):
+    def truck_routes(origin, destination, cargo, mode, depart_at):
         seen["modes"].append(mode)
         seen["loads"].append(cargo)
         seen["origin"] = origin
         seen["destination"] = destination
+        seen["depart_at"] = depart_at
         return list(routes)
 
     def conditions_at(points):
         seen["weather_calls"] = seen["weather_calls"] + 1
         seen["point_count"] = len(points)
         if conditions is not None:
-            return conditions(points)
-        hours = []
-        for wind in winds:
-            hours.extend([_hour(wind), _hour(wind)])
-        assert len(hours) == len(points)
-        return hours
+            raw = conditions(points)
+        else:
+            raw = []
+            for wind in winds:
+                raw.extend([_hour(wind), _hour(wind)])
+        assert len(raw) == len(points)
+        return [_arrival(hour) for hour in raw]
 
     monkeypatch.setattr("apps.trips.services.geocode", geocode)
     monkeypatch.setattr("apps.trips.services.truck_routes", truck_routes)
@@ -215,13 +239,21 @@ def _install(monkeypatch, routes, winds, conditions=None):
 
 
 def _truck(duration_s: int) -> TruckRoute:
+    length_m = round(5 * 1609.344)
     return TruckRoute(
         points=((40.0, -100.0), (41.0, -100.0)),
-        length_m=round(5 * 1609.344),
+        length_m=length_m,
         duration_s=duration_s,
         departure=DEPART,
         arrival=DEPART,
+        sections=((length_m, duration_s),),
     )
+
+
+def _arrival(hour: Hour | None) -> ArrivalWeather:
+    if hour is None:
+        return ArrivalWeather(None, None)
+    return ArrivalWeather(hour, hour)
 
 
 def _hour(wind: float, rain: float = 0.0, showers: float = 0.0) -> Hour:

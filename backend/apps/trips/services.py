@@ -1,6 +1,7 @@
 """Assemble a ranked trip. Calls HERE and Open-Meteo. No HTTP responses."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
@@ -11,8 +12,9 @@ from apps.routing.services import (
     SampledRoute,
     checkpoint_segments,
     checkpoints,
+    simplify_for_display,
 )
-from apps.weather.services import conditions_at
+from apps.weather.services import ArrivalWeather, conditions_at
 from integrations.here.autosuggest import suggest
 from integrations.here.geocoding import geocode
 from integrations.here.place import Place
@@ -34,28 +36,28 @@ class TripError(Exception):
 
 
 def build_trip(
-    origin: str,
-    destination: str,
+    origin: str | tuple[str, float, float],
+    destination: str | tuple[str, float, float],
     departure: datetime,
     load_weight_lb: int,
 ) -> dict[str, Any]:
     """Three or fewer fast truck routes, ranked, with weather at each arrival.
 
-    The forecast hours after that arrival are not kept.
+    A string place is geocoded. A `(label, latitude, longitude)` tuple is used
+    as given. The forecast hours after that arrival are not kept.
     """
-    origin_place = _resolved(geocode, origin, "Origin could not be resolved.")
-    destination_place = _resolved(
-        geocode,
-        destination,
-        "Destination could not be resolved.",
-    )
-    routes = _vendor(
-        truck_routes,
-        (origin_place.latitude, origin_place.longitude),
-        (destination_place.latitude, destination_place.longitude),
-        load_weight_lb,
-        "fast",
-    )
+    origin_place, destination_place = _places(origin, destination)
+    routes = [
+        simplify_for_display(route)
+        for route in _vendor(
+            truck_routes,
+            (origin_place.latitude, origin_place.longitude),
+            (destination_place.latitude, destination_place.longitude),
+            load_weight_lb,
+            "fast",
+            departure,
+        )
+    ]
     if not routes:
         raise TripError("No truck route was found.", 400)
 
@@ -98,6 +100,36 @@ def search_places(query: str) -> list[dict[str, Any]]:
     return [_place_payload(place) for place in places]
 
 
+def _places(
+    origin: str | tuple[str, float, float],
+    destination: str | tuple[str, float, float],
+) -> tuple[Place, Place]:
+    origin_detail = "Origin could not be resolved."
+    destination_detail = "Destination could not be resolved."
+    if isinstance(origin, str) and isinstance(destination, str):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            found_origin = pool.submit(_located, origin, origin_detail)
+            found_destination = pool.submit(_located, destination, destination_detail)
+            origin_error = found_origin.exception()
+            destination_error = found_destination.exception()
+        if origin_error is not None:
+            raise origin_error
+        if destination_error is not None:
+            raise destination_error
+        return found_origin.result(), found_destination.result()
+    return (
+        _located(origin, origin_detail),
+        _located(destination, destination_detail),
+    )
+
+
+def _located(value: str | tuple[str, float, float], detail: str) -> Place:
+    if isinstance(value, tuple):
+        label, latitude, longitude = value
+        return Place(label, latitude, longitude)
+    return _resolved(geocode, value, detail)
+
+
 def _resolved(find: Callable[[str], Place | None], query: str, detail: str) -> Place:
     found = _vendor(find, query)
     if found is None:
@@ -116,7 +148,7 @@ def _with_weather(
     routes: list[TruckRoute],
     sampled: list[SampledRoute],
     segments: list[tuple[OwnedSegment, ...]],
-    hours: list[Hour | None],
+    hours: list[ArrivalWeather],
     load_weight_lb: int,
 ) -> list[dict[str, Any]]:
     built: list[dict[str, Any]] = []
@@ -137,7 +169,7 @@ def _scored_route(
     route: TruckRoute,
     sample: SampledRoute,
     cuts: tuple[OwnedSegment, ...],
-    hours: list[Hour | None],
+    hours: list[ArrivalWeather],
     load_weight_lb: int,
 ) -> dict[str, Any]:
     rows: list[tuple[float, str]] = []
@@ -176,11 +208,12 @@ def _scored_route(
 
 
 def _measurements(
-    hour: Hour | None,
+    weather: ArrivalWeather,
 ) -> tuple[float | None, float | None, float | None]:
-    if hour is None:
-        return None, None, None
-    return hour.wind_mph, _liquid(hour), hour.snowfall_in
+    wind = None if weather.wind is None else weather.wind.wind_mph
+    if weather.precip is None:
+        return wind, None, None
+    return wind, _liquid(weather.precip), weather.precip.snowfall_in
 
 
 def _liquid(hour: Hour) -> float | None:

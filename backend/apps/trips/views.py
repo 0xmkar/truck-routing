@@ -1,5 +1,6 @@
 """Trip and place HTTP. Parses input, calls one service, returns JSON."""
 
+import math
 from datetime import datetime
 
 from rest_framework.permissions import AllowAny
@@ -63,21 +64,48 @@ class PlacesView(APIView):
         return Response(places)
 
 
-def _trip_inputs(payload: object) -> tuple[str, str, datetime, int]:
+PlaceInput = str | tuple[str, float, float]
+
+
+def _trip_inputs(payload: object) -> tuple[PlaceInput, PlaceInput, datetime, int]:
     if not isinstance(payload, dict):
         raise ValueError("Expected a JSON object.")
     return (
-        _place_name(payload.get("origin"), "Origin is required."),
-        _place_name(payload.get("destination"), "Destination is required."),
+        _place_input(payload.get("origin"), "Origin is required."),
+        _place_input(payload.get("destination"), "Destination is required."),
         _departure(payload.get("departure")),
         _load(payload.get("load_weight_lb")),
     )
 
 
-def _place_name(value: object, detail: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(detail)
-    return value.strip()
+def _place_input(value: object, missing: str) -> str | tuple[str, float, float]:
+    if isinstance(value, str):
+        if not value.strip():
+            raise ValueError(missing)
+        return value.strip()
+    if isinstance(value, dict):
+        return _picked_place(value, missing)
+    raise ValueError(missing)
+
+
+def _picked_place(value: dict[str, object], missing: str) -> tuple[str, float, float]:
+    label = value.get("label")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError(missing)
+    return (
+        label.strip(),
+        _axis(value.get("latitude"), -90, 90),
+        _axis(value.get("longitude"), -180, 180),
+    )
+
+
+def _axis(value: object, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("A place must include a latitude and longitude.")
+    number = float(value)
+    if not math.isfinite(number) or number < low or number > high:
+        raise ValueError("A place must include a latitude and longitude.")
+    return number
 
 
 def _departure(value: object) -> datetime:
@@ -126,9 +154,14 @@ def _coordinate(value: object) -> bool:
     return not isinstance(value, bool) and isinstance(value, int | float)
 
 
+MAX_LOAD_LB = 45_000
+
+
 def _load(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(
             "Load weight must be a whole number of pounds, zero or greater.",
         )
+    if value > MAX_LOAD_LB:
+        raise ValueError("Load weight must be 45,000 lb or less.")
     return value

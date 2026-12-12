@@ -6,9 +6,17 @@ export type PlaceSuggestion = {
   longitude: number;
 };
 
+export type TripPlace =
+  | string
+  | {
+      label: string;
+      latitude: number;
+      longitude: number;
+    };
+
 export type TripRequest = {
-  origin: string;
-  destination: string;
+  origin: TripPlace;
+  destination: TripPlace;
   departure: string;
   load_weight_lb: number;
 };

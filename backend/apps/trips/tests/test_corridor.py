@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from apps.trips.corridor import build_corridor, corridor_window
-from apps.trips.services import TripError
+from apps.weather.services import conditions_at
 from integrations.open_meteo.forecast import Forecast, Hour
 
 CHICAGO = -18_000
@@ -112,11 +112,50 @@ def test_unknown_measurements_stay_unpainted():
     assert hour["gust_mph"] == 8
 
 
-def test_checkpoint_outside_the_box_is_rejected():
-    with pytest.raises(TripError, match="continental United States") as caught:
-        build_corridor(DEPARTURE, 0, [(10.0, -87.0)])
+def test_checkpoint_outside_the_box_is_blank(monkeypatch):
+    def fake(points):
+        raise AssertionError(points)
 
-    assert caught.value.status == 400
+    monkeypatch.setattr("apps.weather.services.hourly_forecasts", fake)
+
+    result = build_corridor(DEPARTURE, 0, [(10.0, -87.0)])
+    hours = result["checkpoints"][0]["hours"]
+
+    assert result["origin_offset_seconds"] == CHICAGO
+    assert len(hours) == 49
+    assert all(hour["risk"] is None for hour in hours)
+
+
+def test_corridor_reads_the_forecast_cached_by_the_trip(monkeypatch):
+    forecast = _forecast(["2026-06-01T15:00"], wind=10)
+    calls = 0
+
+    def fake(points):
+        nonlocal calls
+        calls += 1
+        return [forecast]
+
+    monkeypatch.setattr("apps.weather.services.hourly_forecasts", fake)
+    conditions_at([(41.884, -87.631, DEPARTURE)])
+
+    build_corridor(DEPARTURE, 0, [(41.881, -87.634)])
+
+    assert calls == 1
+
+
+def test_out_of_box_checkpoint_stays_blank_beside_a_forecast(monkeypatch):
+    forecast = _forecast(["2026-06-01T15:00"], wind=10)
+
+    def fake(points):
+        assert points == [(41.88, -87.63)]
+        return [forecast]
+
+    monkeypatch.setattr("apps.weather.services.hourly_forecasts", fake)
+
+    result = build_corridor(DEPARTURE, 0, [(10.0, -87.0), (41.88, -87.63)])
+
+    assert result["checkpoints"][0]["hours"][0]["risk"] is None
+    assert result["checkpoints"][1]["hours"][0]["risk"] == "low"
 
 
 def _forecast(

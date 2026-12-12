@@ -33,6 +33,29 @@ class OwnedSegment:
     points: tuple[tuple[float, float], ...]
 
 
+# About one screen pixel at zoom 11 over the continental United States.
+_DISPLAY_TOLERANCE_M = 50.0
+
+
+def simplify_for_display(route: TruckRoute) -> TruckRoute:
+    """Drop vertices the map cannot show at zoom 11.
+
+    `length_m`, `duration_s`, and `sections` stay on the HERE values, so mile
+    markers and ETAs do not follow the shortened line.
+    """
+    points = _simplify(route.points, _DISPLAY_TOLERANCE_M)
+    if points == route.points:
+        return route
+    return TruckRoute(
+        points=points,
+        length_m=route.length_m,
+        duration_s=route.duration_s,
+        departure=route.departure,
+        arrival=route.arrival,
+        sections=route.sections,
+    )
+
+
 def spacing_for_miles(length_miles: float) -> int:
     """10 under 100 miles, 25 from 100 through 300, and 50 above 300."""
     miles = _real_miles(length_miles)
@@ -54,8 +77,8 @@ def checkpoints(
 ) -> SampledRoute:
     """Sample `route` at 10, 25, or 50 miles.
 
-    `depart_at` is the driver's departure. Travel time is `duration_s` spread
-    evenly by distance. Omit `spacing_miles` to choose it from the span.
+    `depart_at` is the driver's departure. Arrival time walks each section's
+    length and duration. Omit `spacing_miles` to choose it from the span.
     `start_mi` and `end_mi` limit the sample to part of the route.
     """
     if depart_at.tzinfo is None or depart_at.tzinfo.utcoffset(depart_at) is None:
@@ -190,12 +213,31 @@ def _checkpoint(
 
 
 def _arrival(depart_at: datetime, route: TruckRoute, distance_mi: float) -> datetime:
+    """Time at `distance_mi` by walking section length and duration.
+
+    The last meter snaps to the full duration. A target inside a section takes
+    that section's share of its own duration, so a slow section is not averaged
+    with a fast one.
+    """
     target_m = distance_mi * METERS_PER_MILE
     if target_m >= route.length_m - 1:
-        fraction = 1.0
-    else:
-        fraction = target_m / route.length_m
-    return depart_at + timedelta(seconds=route.duration_s * fraction)
+        return depart_at + timedelta(seconds=route.duration_s)
+    if not route.sections:
+        fraction = 0.0 if route.length_m == 0 else target_m / route.length_m
+        return depart_at + timedelta(seconds=route.duration_s * fraction)
+    covered = 0.0
+    elapsed = 0.0
+    for length_m, duration_s in route.sections:
+        if length_m <= 0:
+            elapsed += duration_s
+            continue
+        end_m = covered + length_m
+        if target_m <= end_m:
+            fraction = (target_m - covered) / length_m
+            return depart_at + timedelta(seconds=elapsed + duration_s * fraction)
+        covered = end_m
+        elapsed += duration_s
+    return depart_at + timedelta(seconds=route.duration_s)
 
 
 def _cumulative_meters(route: TruckRoute) -> list[float]:
@@ -269,6 +311,48 @@ def _dedupe(
         if not kept or kept[-1] != point:
             kept.append(point)
     return tuple(kept)
+
+
+def _simplify(
+    points: tuple[tuple[float, float], ...],
+    tolerance_m: float,
+) -> tuple[tuple[float, float], ...]:
+    if len(points) <= 2:
+        return points
+    keep = [False] * len(points)
+    keep[0] = True
+    keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        start, end = stack.pop()
+        worst = -1
+        worst_distance = tolerance_m
+        for index in range(start + 1, end):
+            distance = _perpendicular_m(points[start], points[end], points[index])
+            if distance > worst_distance:
+                worst_distance = distance
+                worst = index
+        if worst >= 0:
+            keep[worst] = True
+            stack.append((start, worst))
+            stack.append((worst, end))
+    return tuple(point for point, kept in zip(points, keep, strict=True) if kept)
+
+
+def _perpendicular_m(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    point: tuple[float, float],
+) -> float:
+    lat0 = math.radians(start[0])
+    east = math.radians(end[1] - start[1]) * math.cos(lat0) * EARTH_RADIUS_M
+    north = math.radians(end[0] - start[0]) * EARTH_RADIUS_M
+    point_east = math.radians(point[1] - start[1]) * math.cos(lat0) * EARTH_RADIUS_M
+    point_north = math.radians(point[0] - start[0]) * EARTH_RADIUS_M
+    length = math.hypot(east, north)
+    if length == 0:
+        return math.hypot(point_east, point_north)
+    return abs(east * point_north - north * point_east) / length
 
 
 def _haversine_m(

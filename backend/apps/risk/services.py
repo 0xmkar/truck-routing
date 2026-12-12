@@ -87,9 +87,9 @@ def summary(checkpoints: Sequence[tuple[float, str]]) -> RiskSummary:
 def recommend(routes: Sequence[tuple[int, RiskSummary]]) -> int:
     """Index of the safest route, in the order the routes were given.
 
-    Fewest no-travel miles, then fewest severe, then fewest high, then lowest
-    average, then shortest duration. A missing average sorts worse than any
-    computed average. A tie keeps the earlier route.
+    Fewest no-travel miles, then fewest severe, then fewest high, then fewest
+    unknown, then lowest average, then shortest duration. A missing average
+    sorts worse than any computed average. A tie keeps the earlier route.
     """
     if len(routes) == 0:
         raise ValueError("at least one route is required")
@@ -155,6 +155,7 @@ def _rank_key(index: int, route: tuple[int, RiskSummary]) -> tuple[object, ...]:
         scored.no_travel_mi,
         scored.severe_mi,
         scored.high_mi,
+        scored.unknown_mi,
         average,
         _duration(duration),
         index,
