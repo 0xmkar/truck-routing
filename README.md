@@ -99,3 +99,5 @@ npm run dev
 ```
 
 Copy `frontend/.env.example` to `frontend/.env` for the API address and the MapTiler key. Details: [frontend/README.md](frontend/README.md).
+
+A public copy on one server: [deploy/README.md](deploy/README.md).
